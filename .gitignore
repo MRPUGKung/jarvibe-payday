@@ -1,0 +1,6 @@
+# ข้อมูลการเงินส่วนตัว — ห้ามขึ้น GitHub
+private/
+*.backup.json
+JarVibe_*.json
+JarVibe_*.xlsx
+JarVibe_*.csv

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>JarVibe Payday</title>
+  <meta name="description" content="นับวันเงินเดือนเข้า วางแผนรายรับรายจ่ายรายรอบ งบใช้ต่อวัน แดชบอร์ด และรายงาน — ข้อมูลเก็บในเครื่องคุณเท่านั้น">
+  <meta name="theme-color" content="#C6F432">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Payday">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="logo"><span class="logo-jar">🫙</span> Pay<b>Day</b></div>
+      <nav class="side-nav" id="sideNav"></nav>
+      <button class="btn btn-primary btn-block" data-action="open-tx">＋ จดรายการ</button>
+      <p class="side-foot">ข้อมูลอยู่ในเครื่องคุณเท่านั้น 🔒</p>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="mobile-logo">🫙 Pay<b>Day</b></div>
+        <div class="month-picker cycle-picker">
+          <button class="icon-btn" data-action="cycle-prev" aria-label="รอบก่อน">‹</button>
+          <span id="cycleLabel">—</span>
+          <button class="icon-btn" data-action="cycle-next" aria-label="รอบถัดไป">›</button>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" data-action="toggle-theme" aria-label="สลับธีม" id="themeBtn">🌙</button>
+          <button class="icon-btn" data-action="go" data-view="settings" aria-label="ตั้งค่า">⚙️</button>
+        </div>
+      </header>
+
+      <section id="view" class="view">
+        <div class="loading"><div class="spinner"></div><p>กำลังนับวันเงินเดือน...</p></div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" id="bottomNav"></nav>
+  </div>
+
+  <div class="modal-wrap" id="modal" hidden>
+    <div class="modal-backdrop" data-action="close-modal"></div>
+    <div class="modal card" role="dialog" aria-modal="true" id="modalBody"></div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <input type="file" id="importInput" accept=".json,application/json" hidden>
+  <div id="printArea"></div>
+
+  <noscript><p style="padding:20px">ต้องเปิด JavaScript ถึงจะใช้แอปนี้ได้</p></noscript>
+
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script defer src="./js/cycle.js"></script>
+  <script defer src="./js/budget.js"></script>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/dashboard.js"></script>
+  <script defer src="./js/report.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
