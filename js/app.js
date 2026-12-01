@@ -784,6 +784,32 @@ function toggleTheme() {
   if (S.view === 'dash') render(); // วาดกราฟใหม่ให้สีตรงธีม
 }
 
+/* ==================== ลิงก์นำเข้าแผน ====================
+   ลิงก์แบบ .../#plan=xxxx  (ส่วนหลัง # ไม่ถูกส่งไปที่เซิร์ฟเวอร์ GitHub เลย
+   ข้อมูลอยู่ในลิงก์ที่เราเก็บไว้เองเท่านั้น) เปิดแล้วนำเข้าแผนให้อัตโนมัติ */
+function decodePlanHash(hash) {
+  const m = /^#plan=([A-Za-z0-9_-]+)$/.exec(hash);
+  if (!m) throw new Error('bad link');
+  const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '==='.slice((b64.length + 3) % 4));
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+async function handlePlanLink() {
+  const hash = location.hash;
+  if (!hash.startsWith('#plan=')) return;
+  // ลบข้อมูลออกจากแถบที่อยู่ทันที (ไม่ค้างในประวัติ/บุ๊กมาร์ก)
+  history.replaceState(null, '', location.pathname + location.search);
+  let obj;
+  try { obj = decodePlanHash(hash); } catch (e) { toast('ลิงก์แผนเสียหาย คัดลอกลิงก์ให้ครบแล้วลองใหม่', 'err'); return; }
+  const n = (obj.data && obj.data.Items || []).filter(i => String(i.active) !== 'false').length;
+  if (!confirm(`นำเข้าแผน ${n} รายการ (รายได้ ค่าใช้จ่าย หนี้ วันเงินเข้า) จากลิงก์นี้?\nรายการรับ-จ่ายที่จดไว้แล้วจะไม่หาย`)) return;
+  S.cycle = null;
+  await run(() => api('importPlan', obj), r => `ใส่แผนแล้ว ✓ ${r.items} รายการ`);
+}
+// กรณีแอปเปิดอยู่แล้วแล้ววางลิงก์ใหม่ในแท็บเดิม
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#plan=')) handlePlanLink(); });
+
 applyTheme(getTheme());
 renderNav();
-load('');
+load('').then(handlePlanLink);

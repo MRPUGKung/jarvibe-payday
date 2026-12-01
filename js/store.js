@@ -391,6 +391,32 @@ function importBackup(obj) {
   return { tx: next.Transactions.length, items: next.Items.length };
 }
 
+/** นำเข้า "แผน" อย่างเดียว (หมวด + ยอดเฉพาะรอบ + ตั้งค่า) — รายการที่จดไว้แล้วไม่หาย */
+function importPlan(obj) {
+  if (!obj || obj.app !== BACKUP_APP || !obj.data || !Array.isArray(obj.data.Items)) throw new Error('ลิงก์แผนไม่ถูกต้อง');
+  dbReady_();
+  const pick = function (def, list) {
+    return (list || []).filter(function (r) { return r && r[def.headers[0]] !== undefined && r[def.headers[0]] !== ''; })
+      .map(function (r) { const o = {}; def.headers.forEach(function (h) { o[h] = r[h] === undefined || r[h] === null ? '' : r[h]; }); return o; });
+  };
+  const items = pick(DB.ITEMS, obj.data.Items);
+  if (!items.length) throw new Error('ลิงก์นี้ไม่มีรายการในแผน');
+  // หมวดที่มีรายการจดไว้แล้วแต่ไม่อยู่ในแผนใหม่ → เก็บไว้แบบซ่อน (ตัวเลขเก่าไม่หาย)
+  const used = {};
+  rows_(DB.TX).forEach(function (t) { used[t.item] = true; });
+  rows_(DB.ITEMS).forEach(function (old) {
+    if (used[old.key] && !items.some(function (i) { return i.key === old.key; })) items.push(Object.assign({}, old, { active: 'false' }));
+  });
+  DATA.Items = items;
+  DATA.Plan = pick(DB.PLAN, obj.data.Plan);
+  persist_();
+  const s = {};
+  pick(DB.SET, obj.data.Settings).forEach(function (r) { if (r.key !== 'lastBackup') s[r.key] = r.value; });
+  s.setupDone = 'true';
+  setSettings_(s);
+  return { items: items.length, plan: DATA.Plan.length, tx: rows_(DB.TX).length };
+}
+
 function resetAll() {
   try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
   dbReady_();
@@ -401,7 +427,7 @@ function resetAll() {
 const API = {
   getAppData: getAppData, getAllTransactions: getAllTransactions, saveTransaction: saveTransaction, deleteTransaction: deleteTransaction,
   savePlanCell: savePlanCell, saveItem: saveItem, deleteItem: deleteItem, restoreItem: restoreItem, saveSettings: saveSettings,
-  exportBackup: exportBackup, importBackup: importBackup, resetAll: resetAll,
+  exportBackup: exportBackup, importBackup: importBackup, importPlan: importPlan, resetAll: resetAll,
 };
 /** คืน Promise + ส่งข้อมูลผ่าน JSON (ได้สำเนา ไม่แก้ข้อมูลจริงโดยไม่ตั้งใจ) */
 function api(name) {

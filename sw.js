@@ -2,7 +2,7 @@
    ไฟล์ของแอป: ลองโหลดใหม่จากเน็ตก่อน (จะได้อัปเดตทันที) ไม่มีเน็ตค่อยใช้ของที่เก็บไว้
    ไลบรารี/ฟอนต์จาก CDN: ใช้ของที่เก็บไว้ก่อน (ไฟล์มีเวอร์ชันตายตัว ไม่เปลี่ยน)
    ** ไม่มีข้อมูลการเงินผ่านไฟล์นี้ — ข้อมูลอยู่ใน localStorage ** */
-const CACHE = 'payday-v1';
+const CACHE = 'payday-v2';
 const SHELL = [
   './', './index.html', './css/styles.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png',
   './js/cycle.js', './js/budget.js', './js/store.js', './js/dashboard.js', './js/report.js', './js/app.js',
