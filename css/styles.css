@@ -484,3 +484,9 @@ textarea.input { min-height: 70px; resize: vertical; }
   #printArea tr { break-inside: avoid; }
 }
 .key-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: middle; margin-right: 2px; }
+#syncBtn.spin { animation: spin 1.2s linear infinite; }
+.sync-card { background: color-mix(in srgb, var(--lilac) 18%, var(--card)); }
+.scan-big { display: flex; align-items: center; gap: 12px; }
+.slip-info small { display: block; opacity: .8; }
+.slip-chip { background: var(--sky); color: #151515; font-weight: 600; }
+[hidden] { display: none !important; }

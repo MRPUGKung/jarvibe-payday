@@ -16,7 +16,7 @@ const APP_TZ = 'Asia/Bangkok';
 
 /** โครงสร้างตาราง (เหมือนชีตเดิม) */
 const DB = {
-  TX: { name: 'Transactions', headers: ['id', 'date', 'time', 'item', 'amount', 'note', 'createdAt'] },
+  TX: { name: 'Transactions', headers: ['id', 'date', 'time', 'item', 'amount', 'note', 'slipRef', 'createdAt'] },
   ITEMS: { name: 'Items', headers: ['key', 'name', 'group', 'emoji', 'amount', 'dueDay', 'sort', 'active', 'once'] },
   PLAN: { name: 'Plan', headers: ['id', 'cycle', 'item', 'amount'] },
   SET: { name: 'Settings', headers: ['key', 'value'] },
@@ -58,6 +58,41 @@ function nowParts_() {
   };
 }
 
+/* ---------------- บันทึกการแก้ไขไว้ส่งขึ้น Google Sheet (ถ้าเชื่อมไว้) ----------------
+   ทุกการแก้ไขถูกเก็บเป็น "op" ในคิว → sync.js ส่งขึ้นชีตเป็นชุด
+   put = เพิ่ม/แก้แถว, del = ลบแถว, replace = แทนทั้งตาราง */
+const SYNC_KEY_STORE = 'jarvibe-payday-sync';
+const QUEUE_KEY = 'jarvibe-payday-queue';
+function syncEnabled_() { try { return !!localStorage.getItem(SYNC_KEY_STORE); } catch (e) { return false; } }
+function readQueue_() { try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; } catch (e) { return []; } }
+function writeQueue_(q) { try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch (e) { /* ignore */ } }
+function logOp_(op) {
+  if (!syncEnabled_()) return;
+  const q = readQueue_();
+  q.push(op);
+  writeQueue_(q);
+}
+/** ใช้ op กับข้อมูลในเครื่อง (กติกาเดียวกับฝั่ง Google Sheet) — ไม่บันทึกลงคิว */
+function applyOpsLocal_(data, ops) {
+  const defs = {};
+  [DB.TX, DB.ITEMS, DB.PLAN, DB.SET].forEach(function (d) { defs[d.name] = d; });
+  ops.forEach(function (o) {
+    const def = o && defs[o.t];
+    if (!def) return;
+    const k = def.headers[0], list = data[o.t] = data[o.t] || [];
+    if (o.op === 'put' && o.row) {
+      const i = list.findIndex(function (r) { return String(r[k]) === String(o.row[k]); });
+      if (i >= 0) list[i] = Object.assign({}, o.row); else list.push(Object.assign({}, o.row));
+    } else if (o.op === 'del') {
+      const j = list.findIndex(function (r) { return String(r[k]) === String(o.key); });
+      if (j >= 0) list.splice(j, 1);
+    } else if (o.op === 'replace' && Array.isArray(o.rows)) {
+      data[o.t] = o.rows.map(function (r) { return Object.assign({}, r); });
+    }
+  });
+  return data;
+}
+
 /* ---------------- CRUD (ชื่อเดียวกับ Database.gs เดิม) ---------------- */
 
 function clean_(o) {
@@ -70,6 +105,7 @@ function insert_(def, obj) {
   const r = {};
   def.headers.forEach(function (h) { r[h] = obj[h] === undefined || obj[h] === null ? '' : obj[h]; });
   rows_(def).push(r); persist_();
+  logOp_({ t: def.name, op: 'put', row: clean_(r) });
   return clean_(r);
 }
 function update_(def, obj) {
@@ -78,6 +114,7 @@ function update_(def, obj) {
   if (!r) throw new Error('ไม่พบข้อมูลที่จะแก้ไข (อาจถูกลบไปแล้ว ลองรีเฟรชหน้า)');
   def.headers.forEach(function (h) { if (h in obj) r[h] = obj[h] === undefined || obj[h] === null ? '' : obj[h]; });
   persist_();
+  logOp_({ t: def.name, op: 'put', row: clean_(r) });
   return clean_(r);
 }
 function upsert_(def, obj) {
@@ -89,12 +126,20 @@ function remove_(def, keyValue) {
   const i = list.findIndex(function (x) { return String(x[key]) === String(keyValue); });
   if (i < 0) return false;
   list.splice(i, 1); persist_();
+  logOp_({ t: def.name, op: 'del', key: String(keyValue) });
   return true;
 }
 function removeWhere_(def, fn) {
   const list = rows_(def), keep = list.filter(function (r) { return !fn(r); });
+  const k = def.headers[0];
+  list.filter(fn).forEach(function (r) { logOp_({ t: def.name, op: 'del', key: String(r[k]) }); });
   DATA[def.name] = keep; persist_();
   return list.length - keep.length;
+}
+/** แทนทั้งตาราง (ใช้ตอนนำเข้า) */
+function replaceTable_(def, rows) {
+  DATA[def.name] = rows; persist_();
+  logOp_({ t: def.name, op: 'replace', rows: rows });
 }
 function getSettings_() {
   const out = {};
@@ -251,8 +296,24 @@ function saveTransaction(t) {
     item: String(t.item), amount: amount, note: String(t.note || '').trim().slice(0, 200),
   };
   if (t.id) return update_(DB.TX, rec);
+  // สลิปเดิมห้ามบันทึกซ้ำ (เช็กจากเลขอ้างอิงใน QR)
+  const ref = String(t.slipRef || '').trim().slice(0, 64);
+  if (ref) {
+    const dup = findSlip(ref);
+    if (dup) throw new Error('สลิปนี้บันทึกไปแล้วเมื่อ ' + thDate_(dup.date, true) + ' 👀');
+    rec.slipRef = ref;
+  }
   rec.createdAt = now.stamp;
   return insert_(DB.TX, rec);
+}
+
+/** หารายการที่มาจากสลิปเลขอ้างอิงนี้ (ทุกรอบ ทุกเครื่องที่ซิงก์แล้ว) */
+function findSlip(ref) {
+  dbReady_();
+  ref = String(ref || '').trim();
+  if (!ref) return null;
+  const t = rows_(DB.TX).find(function (x) { return String(x.slipRef || '') === ref; });
+  return t ? { id: t.id, date: t.date, amount: t.amount } : null;
 }
 
 function deleteTransaction(id) { dbReady_(); return remove_(DB.TX, id); }
@@ -386,6 +447,7 @@ function importBackup(obj) {
   if (bad.length) throw new Error('ไฟล์มีรายการที่วันที่/ยอดผิด ' + bad.length + ' รายการ');
   DATA = next;
   persist_();
+  [DB.TX, DB.ITEMS, DB.PLAN, DB.SET].forEach(function (def) { logOp_({ t: def.name, op: 'replace', rows: next[def.name] }); });
   dbReady_();
   setSettings_({ setupDone: 'true' });
   return { tx: next.Transactions.length, items: next.Items.length };
@@ -407,9 +469,8 @@ function importPlan(obj) {
   rows_(DB.ITEMS).forEach(function (old) {
     if (used[old.key] && !items.some(function (i) { return i.key === old.key; })) items.push(Object.assign({}, old, { active: 'false' }));
   });
-  DATA.Items = items;
-  DATA.Plan = pick(DB.PLAN, obj.data.Plan);
-  persist_();
+  replaceTable_(DB.ITEMS, items);
+  replaceTable_(DB.PLAN, pick(DB.PLAN, obj.data.Plan));
   const s = {};
   pick(DB.SET, obj.data.Settings).forEach(function (r) { if (r.key !== 'lastBackup') s[r.key] = r.value; });
   s.setupDone = 'true';
@@ -417,8 +478,9 @@ function importPlan(obj) {
   return { items: items.length, plan: DATA.Plan.length, tx: rows_(DB.TX).length };
 }
 
+/** ลบข้อมูล "ในเครื่องนี้" เท่านั้น — ถ้าเชื่อม Google Sheet อยู่ จะตัดการเชื่อมด้วย (ข้อมูลในชีตไม่ถูกลบ) */
 function resetAll() {
-  try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
+  try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(SYNC_KEY_STORE); localStorage.removeItem(QUEUE_KEY); } catch (e) { /* ignore */ }
   dbReady_();
   return true;
 }
@@ -427,7 +489,7 @@ function resetAll() {
 const API = {
   getAppData: getAppData, getAllTransactions: getAllTransactions, saveTransaction: saveTransaction, deleteTransaction: deleteTransaction,
   savePlanCell: savePlanCell, saveItem: saveItem, deleteItem: deleteItem, restoreItem: restoreItem, saveSettings: saveSettings,
-  exportBackup: exportBackup, importBackup: importBackup, importPlan: importPlan, resetAll: resetAll,
+  exportBackup: exportBackup, importBackup: importBackup, importPlan: importPlan, resetAll: resetAll, findSlip: findSlip,
 };
 /** คืน Promise + ส่งข้อมูลผ่าน JSON (ได้สำเนา ไม่แก้ข้อมูลจริงโดยไม่ตั้งใจ) */
 function api(name) {
@@ -437,6 +499,8 @@ function api(name) {
       try {
         if (!API[name]) throw new Error('ไม่มีคำสั่ง ' + name);
         const r = API[name].apply(null, JSON.parse(JSON.stringify(args)));
+        // มีการแก้ไข → ส่งขึ้น Google Sheet (ถ้าเชื่อมไว้)
+        if (name !== 'getAppData' && name !== 'getAllTransactions' && name !== 'findSlip' && typeof scheduleSync === 'function') scheduleSync();
         resolve(r === undefined ? null : JSON.parse(JSON.stringify(r)));
       } catch (e) { console.error(e); reject(e instanceof Error ? e : new Error(String(e))); }
     }, 0);

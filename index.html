@@ -23,6 +23,7 @@
       <div class="logo"><span class="logo-jar">🫙</span> Pay<b>Day</b></div>
       <nav class="side-nav" id="sideNav"></nav>
       <button class="btn btn-primary btn-block" data-action="open-tx">＋ จดรายการ</button>
+      <button class="btn btn-block" data-action="scan-slip">📸 อ่านสลิป</button>
       <p class="side-foot">ข้อมูลอยู่ในเครื่องคุณเท่านั้น 🔒</p>
     </aside>
 
@@ -35,6 +36,7 @@
           <button class="icon-btn" data-action="cycle-next" aria-label="รอบถัดไป">›</button>
         </div>
         <div class="top-actions">
+          <button class="icon-btn" id="syncBtn" data-action="sync-now" hidden aria-label="ซิงก์">☁️</button>
           <button class="icon-btn" data-action="toggle-theme" aria-label="สลับธีม" id="themeBtn">🌙</button>
           <button class="icon-btn" data-action="go" data-view="settings" aria-label="ตั้งค่า">⚙️</button>
         </div>
@@ -55,6 +57,7 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <input type="file" id="importInput" accept=".json,application/json" hidden>
+  <input type="file" id="slipInput" accept="image/*" hidden>
   <div id="printArea"></div>
 
   <noscript><p style="padding:20px">ต้องเปิด JavaScript ถึงจะใช้แอปนี้ได้</p></noscript>
@@ -64,6 +67,8 @@
   <script defer src="./js/cycle.js"></script>
   <script defer src="./js/budget.js"></script>
   <script defer src="./js/store.js"></script>
+  <script defer src="./js/sync.js"></script>
+  <script defer src="./js/slip.js"></script>
   <script defer src="./js/dashboard.js"></script>
   <script defer src="./js/report.js"></script>
   <script defer src="./js/app.js"></script>

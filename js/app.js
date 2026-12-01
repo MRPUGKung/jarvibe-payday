@@ -97,7 +97,12 @@ function openModal(html) {
   const f = $('#modalBody [autofocus]');
   if (f) setTimeout(() => f.focus(), 60);
 }
-function closeModal() { $('#modal').hidden = true; $('#modalBody').innerHTML = ''; }
+function closeModal() {
+  $('#modal').hidden = true; $('#modalBody').innerHTML = '';
+  if (S.syncChoice) { const fn = S.syncChoice; S.syncChoice = null; fn(null); }
+  // มีข้อมูลจากเครื่องอื่นเข้ามาระหว่างกรอกฟอร์ม → อัปเดตหน้าจอตอนปิดฟอร์ม
+  if (typeof SYNC !== 'undefined' && SYNC.refreshPending) { SYNC.refreshPending = false; load(S.cycle, true); }
+}
 
 /** ทำงานที่ต้องบันทึก: ล็อกปุ่มกันกดซ้ำ แล้วโหลดข้อมูลใหม่ */
 async function run(task, okMsg, btn) {
@@ -168,6 +173,7 @@ function render() {
   destroyCharts();
   $('#view').innerHTML = (S.view === 'home' ? banners() : '') + views[S.view]();
   if (S.view === 'dash') drawDashboard();
+  if (S.view === 'settings') setSyncStatus(SYNC.status);
   tick();
 }
 
@@ -218,7 +224,7 @@ function renderHome() {
 
 function dailyCard() {
   const v = S.data.view, t = v.timing, dl = v.daily;
-  const quick = v.rows.filter(r => r.group === 'variable').map(r =>
+  const quick = '<button class="chip slip-chip" data-action="scan-slip">📸 อ่านสลิป</button>' + v.rows.filter(r => r.group === 'variable').map(r =>
     `<button class="chip" data-action="open-tx" data-item="${esc(r.key)}">${r.emoji} ${esc(r.name)}</button>`).join('');
   const pct = dl.budget ? Math.min(100, dl.spent / dl.budget * 100) : 0;
   let body;
@@ -387,7 +393,7 @@ function renderTx() {
   const chips = [['', 'ทั้งหมด']].concat(UI_GROUP_ORDER.map(g => [g, GROUP_NAMES[g]]))
     .map(([g, n]) => `<span class="chip ${S.txGroup === g ? 'on' : ''}" data-action="tx-group" data-group="${g}">${n}</span>`).join('');
   return `<div class="card">
-    <div class="card-title"><h3>🧾 รายการรอบ ${esc(v.info.label)}</h3><button class="btn btn-sm btn-primary" data-action="open-tx">＋ จด</button></div>
+    <div class="card-title"><h3>🧾 รายการรอบ ${esc(v.info.label)}</h3><span class="quick" style="margin:0"><button class="btn btn-sm" data-action="scan-slip">📸 สลิป</button><button class="btn btn-sm btn-primary" data-action="open-tx">＋ จด</button></span></div>
     <div class="toolbar" style="margin-bottom:10px"><input class="input" id="txSearch" placeholder="ค้นหา หมวด / โน้ต / ยอด" value="${esc(S.txQuery)}"></div>
     <div class="chips" style="margin-bottom:12px">${chips}</div>
     ${groups || '<div class="empty"><span class="e-ico">🫙</span>ยังไม่มีรายการในรอบนี้</div>'}
@@ -432,6 +438,13 @@ function openTxForm(opts) {
     <form class="form" id="txForm" autocomplete="off">
       <input type="hidden" name="id" value="${t ? esc(t.id) : ''}">
       <input type="hidden" name="item" value="${esc(item)}">
+      <input type="hidden" name="slipRef" value="">
+      ${t ? (t.slipRef ? '<div class="slip-info">📸 รายการนี้มาจากสลิป · เลขอ้างอิง ' + esc(t.slipRef) + '</div>' : '') : `
+      <button type="button" class="scan-btn" data-action="pick-slip">
+        <span class="s-ico">📸</span>
+        <span><b>อ่านสลิปโอนเงิน</b><small class="muted">เลือกรูปสลิป → กรอกยอด วันที่ เวลาให้เอง (ไม่เก็บรูป)</small></span>
+      </button>
+      <div class="slip-info" id="slipInfo" hidden></div>`}
       <label class="field"><span>หมวด</span></label>
       ${itemPicker(item)}
       <div class="amount-box"><span>฿</span><input name="amount" inputmode="decimal" placeholder="0" value="${t ? t.amount : (opts.amount || '')}" autofocus></div>
@@ -451,6 +464,44 @@ function openTxForm(opts) {
   if (on) on.scrollIntoView({ block: 'nearest' });
 }
 
+/* ==================== อ่านสลิป ==================== */
+async function handleSlip(file) {
+  if (!$('#txForm')) openTxForm({});
+  const f = $('#txForm'), info = $('#slipInfo');
+  if (!f || !info) return;
+  const say = html => { info.hidden = false; info.className = 'slip-info'; info.innerHTML = html; };
+  S.slipReading = true;
+  f.querySelector('button[type=submit]').disabled = true;
+  try {
+    const r = await readSlipImage(file, msg => say('⏳ ' + esc(msg)));
+    if (!$('#txForm')) return; // ปิดฟอร์มไประหว่างอ่าน
+    if (r.amount) f.amount.value = r.amount;
+    if (r.date) f.date.value = r.date;
+    if (r.time) f.time.value = r.time;
+    if (!f.note.value) f.note.value = [r.bank ? 'โอนผ่าน ' + r.bank : 'โอนเงิน (สลิป)'].join('');
+    f.slipRef.value = r.ref || '';
+    updateCycleHint();
+    const dup = r.ref ? await api('findSlip', r.ref) : null;
+    const lines = [];
+    if (r.amount) lines.push(`✅ อ่านยอดได้ <b>${money(r.amount)}</b>${r.date ? ' · ' + thDate(r.date, true) : ''}${r.time ? ' ' + esc(r.time) + ' น.' : ''}`);
+    if (r.ref) lines.push(`🔖 เลขอ้างอิง ${esc(r.ref)}${r.bank ? ' · ' + esc(r.bank) : ''}`);
+    if (dup) lines.push(`🚫 <b>สลิปนี้บันทึกไปแล้ว</b> เมื่อ ${thDate(dup.date, true)} (${money(dup.amount)}) — บันทึกซ้ำไม่ได้`);
+    r.warnings.forEach(w => lines.push('ℹ️ ' + esc(w)));
+    lines.push(`<small>อ่านด้วย: ${esc(r.engine)} · เลือกหมวดให้ถูก แล้วเหลือบดูตัวเลขก่อนกดบันทึก · รูปสลิปไม่ถูกเก็บ</small>`);
+    say(lines.join('<br>'));
+    if (dup || !r.amount) info.classList.add('warn');
+    if (dup) toast('สลิปนี้เคยบันทึกแล้ว 👀', 'warn');
+    else if (r.amount) f.amount.focus();
+  } catch (e) {
+    say('อ่านสลิปไม่สำเร็จ: ' + esc(e.message) + '<br>กรอกตัวเลขเองได้เลย');
+    info.classList.add('warn');
+  } finally {
+    S.slipReading = false;
+    const btn = $('#txForm button[type=submit]');
+    if (btn) btn.disabled = false;
+  }
+}
+
 function updateCycleHint() {
   const f = $('#txForm');
   if (!f) return;
@@ -467,7 +518,8 @@ async function submitTx(f) {
   const amount = parseMoney(f.amount.value);
   if (!(amount > 0)) { toast('ใส่จำนวนเงินก่อนนะ', 'warn'); f.amount.focus(); return; }
   if (!f.date.value) { toast('เลือกวันที่ก่อนนะ', 'warn'); return; }
-  const rec = { id: f.id.value || '', item: f.item.value, amount, date: f.date.value, time: f.time.value, note: f.note.value };
+  if (S.slipReading) { toast('รออ่านสลิปให้เสร็จก่อนนะ', 'warn'); return; }
+  const rec = { id: f.id.value || '', item: f.item.value, amount, date: f.date.value, time: f.time.value, note: f.note.value, slipRef: f.slipRef.value };
   const c = cycleOfDate(rec.date);
   await run(() => api('saveTransaction', rec), () => 'บันทึกแล้ว ✓' + (c && c.key !== S.cycle ? ' (อยู่รอบ ' + c.label + ')' : ''));
 }
@@ -601,9 +653,10 @@ function renderSettings() {
       <p class="formula" style="margin:0 0 10px">ระบบคำนวณให้ตามการตั้งค่า (คิดเดือนที่มี 28/29/30/31 วัน และปีอธิกสุรทินแล้ว)</p>
       <div class="paylist">${pays}</div>
     </div>
+    ${syncCard()}
     <div class="card">
       <div class="card-title"><h3>💾 ข้อมูล & สำรอง</h3></div>
-      <p class="small">ข้อมูลทั้งหมด (${d.stats.txCount} รายการ) เก็บอยู่ใน<b>เบราว์เซอร์ของเครื่องนี้เท่านั้น</b> ไม่ได้ส่งขึ้นเว็บไหนเลย</p>
+      <p class="small">${syncConfig() ? `ข้อมูลทั้งหมด (${d.stats.txCount} รายการ) เก็บใน<b>เครื่องนี้ + Google Sheet ของคุณ</b>` : `ข้อมูลทั้งหมด (${d.stats.txCount} รายการ) เก็บอยู่ใน<b>เบราว์เซอร์ของเครื่องนี้เท่านั้น</b> ไม่ได้ส่งขึ้นเว็บไหนเลย`}</p>
       <p class="small muted">สำรองล่าสุด: ${s.lastBackup ? esc(thDate(s.lastBackup.slice(0, 10), true) + ' ' + s.lastBackup.slice(11, 16)) : 'ยังไม่เคย'} · พื้นที่ถาวร: <span id="persistState">${S.persisted === undefined ? 'กำลังเช็ก…' : S.persisted ? 'เปิดแล้ว ✓' : 'ยังไม่เปิด (ติดตั้งเป็นแอปช่วยได้)'}</span></p>
       <div class="quick">
         <button class="btn btn-primary" data-action="backup">⬇️ สำรองข้อมูล (.json)</button>
@@ -626,6 +679,34 @@ function renderSettings() {
   </div>`;
 }
 
+/** การ์ดเชื่อม Google Sheet (ข้อมูลตามไปทุกเครื่อง) */
+function syncCard() {
+  const cfg = syncConfig();
+  if (!cfg) {
+    return `<div class="card sync-card">
+      <div class="card-title"><h3>☁️ ซิงก์ Google Sheet</h3><span class="pill">ปิดอยู่</span></div>
+      <p class="small">เชื่อมแล้วข้อมูลจะเก็บใน Google Sheet ของคุณ และ<b>ตามไปทุกเครื่อง</b>ที่เชื่อมด้วยลิงก์เดียวกัน (มือถือ + คอม)</p>
+      <form class="form" id="syncForm" autocomplete="off">
+        <label class="field"><span>Web app URL (ลงท้าย /exec)</span><input class="input" name="url" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url"></label>
+        <label class="field"><span>รหัสลับ (จาก Execution log)</span><input class="input" name="key" placeholder="วางรหัสลับ"></label>
+        <button class="btn btn-primary" type="submit">🔗 เชื่อมต่อ</button>
+      </form>
+      <p class="form-hint" style="margin-top:8px">ยังไม่มี URL? ดูวิธีตั้งค่า 5 นาทีที่ <a href="https://github.com/MRPUGKung/jarvibe-payday/blob/main/google-sheet/README.md" target="_blank" rel="noopener">คู่มือ Google Sheet ↗</a></p>
+    </div>`;
+  }
+  return `<div class="card sync-card">
+    <div class="card-title"><h3>☁️ ซิงก์ Google Sheet</h3><span class="pill st paid">เชื่อมแล้ว</span></div>
+    <p class="small" id="syncState">—</p>
+    <p class="small muted">รายการรอส่ง: ${readQueue_().length} · จดตอนไม่มีเน็ตได้ จะส่งขึ้นเองเมื่อออนไลน์</p>
+    <div class="quick">
+      <button class="btn btn-primary btn-sm" data-action="sync-now">🔄 ซิงก์ตอนนี้</button>
+      <button class="btn btn-sm" data-action="copy-sync-link">🔗 คัดลอกลิงก์เชื่อมเครื่องอื่น</button>
+      <button class="btn btn-ghost btn-sm" data-action="disconnect-sync">ตัดการเชื่อม</button>
+    </div>
+    <p class="form-hint" style="margin-top:8px">ลิงก์เชื่อมเครื่องอื่นมี "รหัสลับ" อยู่ข้างใน — ส่งให้ตัวเองเท่านั้น ห้ามแชร์</p>
+  </div>`;
+}
+
 /* ==================== Events ==================== */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
@@ -640,6 +721,8 @@ document.addEventListener('click', e => {
     case 'toggle-theme': toggleTheme(); break;
     case 'close-modal': if (!S.busy) closeModal(); break;
     case 'open-tx': openTxForm({ item: el.dataset.item }); break;
+    case 'scan-slip': openTxForm({}); $('#slipInput').click(); break;
+    case 'pick-slip': $('#slipInput').click(); break;
     case 'day': openTxForm({ date: el.dataset.date }); break;
     case 'edit-tx': openTxForm({ id: el.dataset.id }); break;
     case 'pick-item': {
@@ -690,6 +773,24 @@ document.addEventListener('click', e => {
       break;
     }
     case 'restore-item': run(() => api('restoreItem', $('#itemForm').dataset.key), 'แสดงอีกครั้งแล้ว'); break;
+    case 'sync-now':
+      syncNow().then(ok => { if (ok) { toast('ซิงก์แล้ว ✓', 'ok'); load(S.cycle, true); } else if (SYNC.error) toast(SYNC.error, 'err'); });
+      break;
+    case 'sync-choice': {
+      const fn = S.syncChoice; S.syncChoice = null; closeModal();
+      if (fn) fn(el.dataset.v || null);
+      break;
+    }
+    case 'copy-sync-link': {
+      const link = syncLink();
+      (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(
+        () => toast('คัดลอกแล้ว — ส่งเข้า LINE ตัวเอง แล้วเปิดบนอีกเครื่อง', 'ok'),
+        () => prompt('คัดลอกลิงก์นี้ไปเปิดในอีกเครื่อง:', link));
+      break;
+    }
+    case 'disconnect-sync':
+      if (confirm('ตัดการเชื่อม Google Sheet ในเครื่องนี้?\nข้อมูลในเครื่องและในชีตยังอยู่ครบ แค่หยุดซิงก์')) { disconnectSync(); render(); toast('ตัดการเชื่อมแล้ว', 'ok'); }
+      break;
     case 'backup': downloadBackup(); break;
     case 'import': $('#importInput').click(); break;
     case 'reset-all':
@@ -723,6 +824,14 @@ document.addEventListener('submit', e => {
     if (once && !(rec.amount > 0)) { toast('รายการครั้งเดียวต้องใส่ยอดมากกว่า 0', 'warn'); f.amount.focus(); return; }
     const from = f.fromNow && f.fromNow.checked ? S.data.currentKey : '';
     run(() => api('saveItem', rec, from, once), once ? 'เพิ่มในรอบ ' + cycleLabel(once) + ' แล้ว' : 'บันทึกแล้ว');
+  } else if (fid === 'syncForm') {
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = 'กำลังเชื่อม…';
+    connectSync(f.url.value, f.key.value).then(choice => {
+      if (!choice) { btn.disabled = false; btn.textContent = '🔗 เชื่อมต่อ'; return; }
+      toast(choice === 'download' ? 'เชื่อมแล้ว ✓ ดึงข้อมูลจาก Google Sheet มาแล้ว' : 'เชื่อมแล้ว ✓ อัปข้อมูลเครื่องนี้ขึ้น Google Sheet แล้ว', 'ok');
+      S.cycle = null; load('', true);
+    }).catch(err => { toast(err.message, 'err'); btn.disabled = false; btn.textContent = '🔗 เชื่อมต่อ'; });
   } else if (fid === 'payForm') {
     const o = {};
     ['nickname', 'payDay', 'payTime', 'weekendRule', 'holidays', 'startCycle', 'forecastMonths'].forEach(k => { o[k] = f[k].value; });
@@ -733,6 +842,12 @@ document.addEventListener('submit', e => {
 
 /* ==================== นำเข้าไฟล์ ==================== */
 document.addEventListener('change', async e => {
+  if (e.target.id === 'slipInput') {
+    const file = e.target.files[0];
+    e.target.value = ''; // เลือกรูปเดิมซ้ำได้
+    if (file) handleSlip(file);
+    return;
+  }
   if (e.target.id !== 'importInput') return;
   const file = e.target.files[0];
   e.target.value = '';
@@ -807,9 +922,24 @@ async function handlePlanLink() {
   S.cycle = null;
   await run(() => api('importPlan', obj), r => `ใส่แผนแล้ว ✓ ${r.items} รายการ`);
 }
+/** ลิงก์เชื่อม Google Sheet จากอีกเครื่อง (#sync=...) */
+async function handleSyncLink() {
+  const hash = location.hash;
+  if (!hash.startsWith('#sync=')) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let cfg;
+  try { cfg = decodeSyncHash(hash); } catch (e) { toast('ลิงก์เชื่อมเสียหาย คัดลอกลิงก์ให้ครบแล้วลองใหม่', 'err'); return; }
+  if (!confirm('เชื่อมเครื่องนี้กับ Google Sheet?\nข้อมูลจะซิงก์กับเครื่องอื่นที่เชื่อมไว้')) return;
+  try {
+    const choice = await connectSync(cfg.url, cfg.key);
+    if (choice) { toast('เชื่อม Google Sheet แล้ว ✓', 'ok'); S.cycle = null; await load('', true); }
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function handleLinks() { await handleSyncLink(); await handlePlanLink(); }
 // กรณีแอปเปิดอยู่แล้วแล้ววางลิงก์ใหม่ในแท็บเดิม
-window.addEventListener('hashchange', () => { if (location.hash.startsWith('#plan=')) handlePlanLink(); });
+window.addEventListener('hashchange', () => { if (/^#(plan|sync)=/.test(location.hash)) handleLinks(); });
 
 applyTheme(getTheme());
 renderNav();
-load('').then(handlePlanLink);
+setSyncStatus(syncConfig() ? (readQueue_().length ? 'pending' : 'ok') : 'off');
+load('').then(handleLinks).then(() => syncNow());

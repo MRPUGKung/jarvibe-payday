@@ -55,6 +55,7 @@ function normalizeTx_(r) {
     item: String(r.item || ''),
     amount: round2_(parseMoney_(r.amount) || 0),
     note: String(r.note || ''),
+    slipRef: String(r.slipRef || ''),
     createdAt: String(r.createdAt || ''),
   };
 }
