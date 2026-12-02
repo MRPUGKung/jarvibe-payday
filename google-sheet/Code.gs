@@ -44,18 +44,6 @@ function newKey() {
   return setup();
 }
 
-/** หลัง Deploy แล้ว: รันฟังก์ชันนี้ → คัดลอกลิงก์จาก log ไปเปิด = เชื่อมแอปเสร็จในคลิกเดียว
- *  (ลิงก์มีรหัสลับอยู่ข้างใน ห้ามแชร์ให้ใคร) */
-function connectLink() {
-  const key = PropertiesService.getScriptProperties().getProperty('SYNC_KEY') || setup();
-  const url = (ScriptApp.getService().getUrl() || '').replace(/\/dev$/, '/exec');
-  if (!/\/exec$/.test(url)) { Logger.log('⚠️ ยังไม่ได้ Deploy เป็น Web app — ทำข้อ 4 ก่อน'); return ''; }
-  const b64 = Utilities.base64EncodeWebSafe(JSON.stringify({ url: url, key: key }), Utilities.Charset.UTF_8).replace(/=+$/, '');
-  const link = 'https://mrpugkung.github.io/jarvibe-payday/#sync=' + b64;
-  Logger.log('🔗 เปิดลิงก์นี้ในเครื่องที่จะใช้ (ห้ามแชร์): ' + link);
-  return link;
-}
-
 /* ---------------- API ---------------- */
 
 function doGet() {
