@@ -33,7 +33,7 @@ function setup() {
     props.setProperty('SYNC_KEY', key);
   }
   Object.keys(TABLES).forEach(sheet_);
-  Logger.log('✅ ติดตั้งเรียบร้อย');
+  Logger.log('✅ ติดตั้งเรียบร้อย — ชีตข้อมูล: ' + ss_().getUrl());
   Logger.log('🔑 รหัสลับ (คัดลอกไปใส่ในแอป): ' + key);
   return key;
 }
@@ -42,6 +42,18 @@ function setup() {
 function newKey() {
   PropertiesService.getScriptProperties().deleteProperty('SYNC_KEY');
   return setup();
+}
+
+/** หลัง Deploy แล้ว: รันฟังก์ชันนี้ → คัดลอกลิงก์จาก log ไปเปิด = เชื่อมแอปเสร็จในคลิกเดียว
+ *  (ลิงก์มีรหัสลับอยู่ข้างใน ห้ามแชร์ให้ใคร) */
+function connectLink() {
+  const key = PropertiesService.getScriptProperties().getProperty('SYNC_KEY') || setup();
+  const url = (ScriptApp.getService().getUrl() || '').replace(/\/dev$/, '/exec');
+  if (!/\/exec$/.test(url)) { Logger.log('⚠️ ยังไม่ได้ Deploy เป็น Web app — ทำข้อ 4 ก่อน'); return ''; }
+  const b64 = Utilities.base64EncodeWebSafe(JSON.stringify({ url: url, key: key }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  const link = 'https://mrpugkung.github.io/jarvibe-payday/#sync=' + b64;
+  Logger.log('🔗 เปิดลิงก์นี้ในเครื่องที่จะใช้ (ห้ามแชร์): ' + link);
+  return link;
 }
 
 /* ---------------- API ---------------- */
@@ -136,8 +148,32 @@ function applyOps_(tables, ops) {
 
 /* ---------------- ชีต ---------------- */
 
+/** ชีตที่ใช้เก็บข้อมูล: ถ้าสคริปต์ผูกกับชีต ใช้ชีตนั้น
+ *  ถ้าเป็นสคริปต์เดี่ยว (สร้างจาก script.google.com) → หาไฟล์ชื่อ "Payday DB" ใน Drive หรือสร้างใหม่ */
+let SS_CACHE_ = null;
+function ss_() {
+  if (SS_CACHE_) return SS_CACHE_;
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    const props = PropertiesService.getScriptProperties();
+    const id = props.getProperty('SHEET_ID');
+    if (id) ss = SpreadsheetApp.openById(id);
+    else {
+      const files = DriveApp.getFilesByName('Payday DB');
+      while (files.hasNext()) {
+        const f = files.next();
+        if (f.getMimeType() === MimeType.GOOGLE_SHEETS && !f.isTrashed()) { ss = SpreadsheetApp.openById(f.getId()); break; }
+      }
+      if (!ss) ss = SpreadsheetApp.create('Payday DB');
+      props.setProperty('SHEET_ID', ss.getId());
+    }
+  }
+  SS_CACHE_ = ss;
+  return ss;
+}
+
 function sheet_(t) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = ss_();
   let sh = ss.getSheetByName(t);
   const def = TABLES[t];
   if (!sh) {
